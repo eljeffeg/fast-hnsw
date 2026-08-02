@@ -229,6 +229,50 @@ mod tests {
             index.search_with_workspace(&query, 10, 100, &mut workspace),
             index.search(&query, 10, 100)
         );
+
+        let mapped = index
+            .try_search_with_workspace_map(
+                &query,
+                10,
+                50,
+                &mut workspace,
+                |result| Ok::<_, ()>((result.id, result.distance.to_bits())),
+            )
+            .expect("infallible result transform failed");
+        assert_eq!(
+            mapped,
+            expected
+                .iter()
+                .map(|result| (result.id, result.distance.to_bits()))
+                .collect::<Vec<_>>()
+        );
+
+        let mapped_filtered = index
+            .try_search_filtered_with_workspace_map(
+                &query,
+                10,
+                50,
+                |id| id % 3 == 0,
+                &mut workspace,
+                |result| Ok::<_, ()>((result.id, result.distance.to_bits())),
+            )
+            .expect("infallible filtered result transform failed");
+        assert_eq!(
+            mapped_filtered,
+            expected_filtered
+                .iter()
+                .map(|result| (result.id, result.distance.to_bits()))
+                .collect::<Vec<_>>()
+        );
+
+        let error = index.try_search_with_workspace_map(
+            &query,
+            10,
+            50,
+            &mut workspace,
+            |_| Err::<(), _>("transform failed"),
+        );
+        assert_eq!(error, Err("transform failed"));
     }
 
     #[test]
@@ -613,6 +657,22 @@ mod tests {
             actual.iter().map(|result| result.id).collect::<Vec<_>>(),
             expected.iter().map(|result| result.id).collect::<Vec<_>>()
         );
+        let transformed = mapped
+            .search_map_with_workspace(
+                &query,
+                10,
+                100,
+                &mut workspace,
+                |result| (result.id, result.payload),
+            )
+            .expect("mapped result transform failed");
+        assert_eq!(
+            transformed,
+            expected
+                .iter()
+                .map(|result| (result.id, result.payload))
+                .collect::<Vec<_>>()
+        );
         let expected = mapped
             .search_filtered(&query, 10, 200, |id, _| id % 7 == 0)
             .expect("mapped filtered search failed");
@@ -628,6 +688,23 @@ mod tests {
         assert_eq!(
             actual.iter().map(|result| result.id).collect::<Vec<_>>(),
             expected.iter().map(|result| result.id).collect::<Vec<_>>()
+        );
+        let transformed = mapped
+            .search_filtered_map_with_workspace(
+                &query,
+                10,
+                200,
+                |id, _| id % 7 == 0,
+                &mut workspace,
+                |result| (result.id, result.payload),
+            )
+            .expect("mapped filtered result transform failed");
+        assert_eq!(
+            transformed,
+            expected
+                .iter()
+                .map(|result| (result.id, result.payload))
+                .collect::<Vec<_>>()
         );
     }
 

@@ -1019,11 +1019,42 @@ impl<D: Distance> Hnsw<D> {
         ef: usize,
         workspace: &mut SearchWorkspace,
     ) -> Vec<SearchResult> {
-        self.search_with_distance_and_workspace(
+        match self.try_search_with_workspace_map(
+            query,
+            k,
+            ef,
+            workspace,
+            Ok::<_, std::convert::Infallible>,
+        ) {
+            Ok(results) => results,
+            Err(error) => match error {},
+        }
+    }
+
+    /// Search and transform each result directly into the caller's output type.
+    ///
+    /// Traversal still reuses [`SearchWorkspace`], while the returned vector is
+    /// allocated once for `T`. This avoids first materializing an intermediate
+    /// `Vec<SearchResult>` in adapters that immediately decode or convert every
+    /// result. A transform error stops conversion and discards the partial
+    /// output without invalidating the reusable workspace.
+    pub fn try_search_with_workspace_map<T, E, M>(
+        &self,
+        query: &[f32],
+        k: usize,
+        ef: usize,
+        workspace: &mut SearchWorkspace,
+        map: M,
+    ) -> Result<Vec<T>, E>
+    where
+        M: FnMut(SearchResult) -> Result<T, E>,
+    {
+        self.try_search_with_distance_and_workspace_map(
             k,
             ef,
             |id| self.metric.distance(query, self.vec_store.get(id)),
             workspace,
+            map,
         )
     }
 
@@ -1057,11 +1088,36 @@ impl<D: Distance> Hnsw<D> {
     where
         F: Fn(usize) -> f32,
     {
+        match self.try_search_with_distance_and_workspace_map(
+            k,
+            ef,
+            distance,
+            workspace,
+            Ok::<_, std::convert::Infallible>,
+        ) {
+            Ok(results) => results,
+            Err(error) => match error {},
+        }
+    }
+
+    /// External-distance search that transforms workspace results directly.
+    pub fn try_search_with_distance_and_workspace_map<T, E, F, M>(
+        &self,
+        k: usize,
+        ef: usize,
+        distance: F,
+        workspace: &mut SearchWorkspace,
+        mut map: M,
+    ) -> Result<Vec<T>, E>
+    where
+        F: Fn(usize) -> f32,
+        M: FnMut(SearchResult) -> Result<T, E>,
+    {
         assert!(k > 0, "k must be > 0");
         let ef = ef.max(k);
 
         let (ep_id, ep_level) = match self.entry_point {
-            None    => return Vec::new(),
+            None    => return Ok(Vec::new()),
             Some(x) => x,
         };
 
@@ -1098,9 +1154,14 @@ impl<D: Distance> Hnsw<D> {
             &distance,
         );
         scratch.out.truncate(k);
-        scratch.out.iter()
-            .map(|d| SearchResult { id: d.id, distance: d.dist })
-            .collect()
+        let mut output = Vec::with_capacity(scratch.out.len());
+        for result in &scratch.out {
+            output.push(map(SearchResult {
+                id: result.id,
+                distance: result.dist,
+            })?);
+        }
+        Ok(output)
     }
 
     /// Search while applying an eligibility predicate during layer-0
@@ -1143,12 +1204,40 @@ impl<D: Distance> Hnsw<D> {
     where
         F: Fn(usize) -> bool,
     {
-        self.search_filtered_with_distance_and_workspace(
+        match self.try_search_filtered_with_workspace_map(
+            query,
+            k,
+            ef,
+            accepts,
+            workspace,
+            Ok::<_, std::convert::Infallible>,
+        ) {
+            Ok(results) => results,
+            Err(error) => match error {},
+        }
+    }
+
+    /// Filtered search that transforms workspace results directly.
+    pub fn try_search_filtered_with_workspace_map<T, E, F, M>(
+        &self,
+        query: &[f32],
+        k: usize,
+        ef: usize,
+        accepts: F,
+        workspace: &mut SearchWorkspace,
+        map: M,
+    ) -> Result<Vec<T>, E>
+    where
+        F: Fn(usize) -> bool,
+        M: FnMut(SearchResult) -> Result<T, E>,
+    {
+        self.try_search_filtered_with_distance_and_workspace_map(
             k,
             ef,
             |id| self.metric.distance(query, self.vec_store.get(id)),
             accepts,
             workspace,
+            map,
         )
     }
 
@@ -1187,11 +1276,39 @@ impl<D: Distance> Hnsw<D> {
         F: Fn(usize) -> f32,
         A: Fn(usize) -> bool,
     {
+        match self.try_search_filtered_with_distance_and_workspace_map(
+            k,
+            ef,
+            distance,
+            accepts,
+            workspace,
+            Ok::<_, std::convert::Infallible>,
+        ) {
+            Ok(results) => results,
+            Err(error) => match error {},
+        }
+    }
+
+    /// Filtered external-distance search that transforms workspace results directly.
+    pub fn try_search_filtered_with_distance_and_workspace_map<T, E, F, A, M>(
+        &self,
+        k: usize,
+        ef: usize,
+        distance: F,
+        accepts: A,
+        workspace: &mut SearchWorkspace,
+        mut map: M,
+    ) -> Result<Vec<T>, E>
+    where
+        F: Fn(usize) -> f32,
+        A: Fn(usize) -> bool,
+        M: FnMut(SearchResult) -> Result<T, E>,
+    {
         assert!(k > 0, "k must be > 0");
         let ef = ef.max(k);
 
         let (ep_id, ep_level) = match self.entry_point {
-            None => return Vec::new(),
+            None => return Ok(Vec::new()),
             Some(entry_point) => entry_point,
         };
 
@@ -1230,14 +1347,14 @@ impl<D: Distance> Hnsw<D> {
             &distance,
         );
         scratch.out.truncate(k);
-        scratch
-            .out
-            .iter()
-            .map(|result| SearchResult {
+        let mut output = Vec::with_capacity(scratch.out.len());
+        for result in &scratch.out {
+            output.push(map(SearchResult {
                 id: result.id,
                 distance: result.dist,
-            })
-            .collect()
+            })?);
+        }
+        Ok(output)
     }
 
     #[inline] pub fn len(&self)              -> usize         { self.vec_store.len() }
